@@ -33,11 +33,11 @@ def _plain_text(payload: Dict[str, Any]) -> str:
     return "\n".join(parts)
 
 
-def _jsonrpc_failure(payload: Dict[str, Any]) -> str:
+def _jsonrpc_failure(payload: Dict[str, Any]) -> Optional[str]:
     error = payload.get("error")
     if isinstance(error, dict):
         return str(error.get("message") or error.get("code") or "search_failed")
-    return "search_failed"
+    return None
 
 
 def _parse_body(response: httpx.Response) -> Optional[Dict[str, Any]]:
@@ -193,8 +193,7 @@ async def _web_search(args: Dict[str, Any]) -> Dict[str, Any]:
     data = _tool_payload(payload)
     results = _collect_results(data)[:count]
     if not results:
-        text = _plain_text(payload).strip()
-        if text and _jsonrpc_failure(payload):
+        if payload.get("isError") or _jsonrpc_failure(payload):
             raise ExecutionError("search_failed")
         return {
             "ok": True,

@@ -83,18 +83,20 @@ UC、123、115、天翼云盘、SMB、Seafile 和 Cloudreve V4 适配器无需�
 
 ### 🤖 AI 智能助手
 
-内置 AI Agent，提供 VFS 操作、网页抓取、文件处理等工具，将智能自动化能力直接融入你的云盘。
+内置 AI Agent，提供 VFS 操作、网页搜索、网页抓取、文件处理等工具，将智能自动化能力直接融入你的云盘。
 
 #### MCP 与 Agent 边界
 
 - MCP 服务地址为 `/api/mcp/`，外部客户端使用 Foxel Bearer Token；直接调用由客户端负责确认，服务端始终执行当前用户的路径权限。
 - 将 `APP_DOMAIN` 设置为 Foxel 的公开访问地址（例如 `https://my.foxel.cc`），以允许对应的 Host 和 Origin 通过 MCP 传输校验。本机回环访问仍然可用。
-- 外部 MCP 客户端可访问文件系统与处理器工具。`time` 和 `web_fetch` 仅供内置 AI 助手使用，不通过 MCP 暴露。
-- 目录浏览、元信息、文本读取、搜索和处理器列表可直接调用。内置 AI 助手中的 `time` 和 `web_fetch` 也无需审批；`web_fetch` 支持 GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS，包含外部写请求但不在 Foxel 内额外审批。
+- 外部 MCP 客户端可访问文件系统与处理器工具。`time`、`web_fetch` 和 `web_search` 仅供内置 AI 助手使用，不通过 MCP 暴露。
+- 目录浏览、元信息、文本读取、搜索和处理器列表可直接调用。内置 AI 助手中的 `time`、`web_fetch` 和 `web_search` 也无需审批；`web_fetch` 支持 GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS，包含外部写请求但不在 Foxel 内额外审批。
 - Agent 对文件写入、创建、删除、移动、复制、重命名和 `processors_run` 创建数据库审批批次。审批请求必须携带返回的 `approval_batch_id`；参数以服务端保存的原始调用为准，过期或跨用户请求会拒绝，重复确认不会再次执行。
 - 目录变更和目录处理在执行前检查全部可见子项，任一项缺少权限或无法完整枚举则整批拒绝。后台任务会重新检查权限，权限变化后停止后续操作。
 - 工具错误使用结构化错误码，例如 `permission_denied`、`invalid_arguments`、`permission_scope_unverifiable`、`approval_expired`、`request_timeout` 和 `execution_failed`，不会回传底层异常或凭据。
 - Agent 当前支持 OpenAI、Anthropic、Ollama 对话接口；单次最多 8 轮工具调用。处理器返回任务 ID 后需要在任务队列查看进度。
+
+`web_search` 默认使用 Parallel。管理员可在系统设置中将后端切换为 Keenable，或设置 `KEENABLE_API_KEY`，以便向 `https://api.keenable.ai` 发送带密钥的请求。无密钥的 Keenable（`/v1/search/public`）仅在选择了 Keenable 并打开该选项时使用，不会因为缺少密钥而自动启用。按 Keenable 的默认数据政策，带密钥与无密钥的请求都会被记录，只有企业版零数据保留（ZDR）例外。详见 [Keenable 数据与隐私](https://docs.keenable.ai/data-privacy)。
 
 ### 🌐 协议映射
 

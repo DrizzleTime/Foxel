@@ -83,18 +83,20 @@ Run asynchronous background tasks — file indexing, data backups, scheduled job
 
 ### 🤖 AI Agent
 
-An integrated AI agent with built-in tools for VFS operations, web fetching, and file processing — bringing intelligent automation directly into your cloud storage.
+An integrated AI agent with built-in tools for VFS operations, web search, web fetching, and file processing — bringing intelligent automation directly into your cloud storage.
 
 #### MCP and Agent boundaries
 
 - The MCP endpoint is `/api/mcp/`. External clients authenticate with a Foxel Bearer Token and own their confirmation UI; the server always enforces the authenticated user's path permissions.
 - Set `APP_DOMAIN` to the public Foxel URL (for example, `https://my.foxel.cc`) to allow its Host and Origin headers through MCP transport validation. Loopback access remains available.
-- External MCP clients can access file-system and processor tools. `time` and `web_fetch` are available only to the built-in AI agent and are not exposed through MCP.
-- Directory listing, metadata, text reads, search, and processor listing can run directly. In the built-in agent, `time` and `web_fetch` also run without approval. `web_fetch` supports GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS, including external write requests, without an additional Foxel approval step.
+- External MCP clients can access file-system and processor tools. `time`, `web_fetch`, and `web_search` are available only to the built-in AI agent and are not exposed through MCP.
+- Directory listing, metadata, text reads, search, and processor listing can run directly. In the built-in agent, `time`, `web_fetch`, and `web_search` also run without approval. `web_fetch` supports GET/POST/PUT/PATCH/DELETE/HEAD/OPTIONS, including external write requests, without an additional Foxel approval step.
 - Agent writes, creates, deletes, moves, copies, renames, and `processors_run` calls create database-backed approval batches. Approval requests must include the returned `approval_batch_id`; execution uses the server-stored arguments, rejects expired or cross-user requests, and does not re-execute repeated confirmations.
 - Recursive changes and directory processing validate all enumerated children before starting. Any denied or unverifiable path rejects the batch; queued work rechecks permissions and stops after a scope change.
 - Tools return structured error codes such as `permission_denied`, `invalid_arguments`, `permission_scope_unverifiable`, `approval_expired`, `request_timeout`, and `execution_failed` without exposing internal exceptions or credentials.
 - Agent conversations currently support OpenAI, Anthropic, and Ollama interfaces, with at most eight tool-call rounds per request. Processor task IDs can be tracked in the task queue.
+
+`web_search` uses Parallel by default. In System Settings, an administrator can switch the backend to Keenable, or set `KEENABLE_API_KEY` for keyed requests to `https://api.keenable.ai`. Keyless Keenable (`/v1/search/public`) is only used when Keenable is selected and that option is turned on; a missing key does not enable it automatically. Under Keenable's default data policy, both keyed and keyless requests are logged; only Enterprise zero data retention (ZDR) differs. See [Keenable data privacy](https://docs.keenable.ai/data-privacy).
 
 ### 🌐 Protocol Mappings
 

@@ -1,5 +1,6 @@
+import os
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import httpx
 
@@ -8,17 +9,65 @@ from domain.config import ConfigService
 from domain.permission.execution import ExecutionError
 
 SEARCH_MCP_URL = "https://search.parallel.ai/mcp"
+KEENABLE_SEARCH_URL = "https://api.keenable.ai/v1/search"
+KEENABLE_SEARCH_PUBLIC_URL = "https://api.keenable.ai/v1/search/public"
+KEENABLE_TITLE = "Foxel"
 SEARCH_ENABLED_KEY = "AGENT_WEB_SEARCH_ENABLED"
+SEARCH_PROVIDER_KEY = "AGENT_WEB_SEARCH_PROVIDER"
+KEENABLE_API_KEY_NAME = "KEENABLE_API_KEY"
+KEENABLE_KEYLESS_KEY = "AGENT_WEB_SEARCH_KEENABLE_KEYLESS"
 SEARCH_TOOL_NAME = "web_search"
 SEARCH_TIMEOUT_SECONDS = 20.0
 SEARCH_MAX_QUERIES = 5
 SEARCH_MAX_RESULTS = 20
+
+SearchBackend = Literal["parallel", "keenable", "keenable_keyless"]
 
 
 async def search_enabled() -> bool:
     """Whether an administrator left web search on; the tool is hidden otherwise."""
     value = str(await ConfigService.get(SEARCH_ENABLED_KEY, "1")).strip().lower()
     return value in {"1", "true", "yes", "on"}
+
+
+def _flag(value: Any, default: str = "0") -> bool:
+    return str(value if value is not None else default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+async def _config_text(key: str, default: str = "") -> str:
+    value = await ConfigService.get(key, default)
+    if value is None:
+        return default
+    return str(value).strip()
+
+
+async def keenable_api_key() -> str:
+    """API key from system settings or the KEENABLE_API_KEY environment variable."""
+    stored = await _config_text(KEENABLE_API_KEY_NAME, "")
+    if stored:
+        return stored
+    return os.environ.get(KEENABLE_API_KEY_NAME, "").strip()
+
+
+async def resolve_search_backend() -> SearchBackend:
+    """Pick the web_search backend.
+
+    Parallel remains the default. Keenable is used only when an administrator
+    selects it, or when KEENABLE_API_KEY is set. Keyless Keenable is used only
+    when Keenable is selected and the keyless option is on, and never just
+    because a key is missing.
+    """
+    provider = (await _config_text(SEARCH_PROVIDER_KEY, "parallel") or "parallel").lower()
+    key = await keenable_api_key()
+    if provider == "keenable":
+        if key:
+            return "keenable"
+        if _flag(await ConfigService.get(KEENABLE_KEYLESS_KEY, "0")):
+            return "keenable_keyless"
+        raise ExecutionError("search_failed")
+    if key:
+        return "keenable"
+    return "parallel"
 
 
 def _tool_payload(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -150,6 +199,27 @@ def _collect_results(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     return collected
 
 
+def _collect_keenable_results(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return []
+    collected: List[Dict[str, Any]] = []
+    for item in results:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        snippet = _clean_excerpt(str(item.get("snippet") or ""))
+        collected.append({
+            "url": url,
+            "title": str(item.get("title") or "").strip(),
+            "publish_date": item.get("published_at"),
+            "excerpts": [snippet] if snippet else [],
+        })
+    return collected
+
+
 def _clean_excerpt(value: str) -> str:
     """Drop an optional markdown fence wrapper that the host may add around an excerpt."""
     text = value.strip()
@@ -158,6 +228,158 @@ def _clean_excerpt(value: str) -> str:
         if len(body) == 2:
             text = body[1].rsplit("```", 1)[0].strip()
     return text
+
+
+def _merge_results(batches: List[List[Dict[str, Any]]], limit: int) -> List[Dict[str, Any]]:
+    merged: List[Dict[str, Any]] = []
+    seen = set()
+    for batch in batches:
+        for item in batch:
+            url = item["url"]
+            if url in seen:
+                continue
+            seen.add(url)
+            merged.append(item)
+            if len(merged) >= limit:
+                return merged
+    return merged
+
+
+def _format_search_payload(
+    queries: List[str],
+    objective: str,
+    results: List[Dict[str, Any]],
+    session_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    if not results:
+        data: Dict[str, Any] = {"query": queries, "objective": objective, "results": []}
+        if session_id is not None:
+            data["session_id"] = session_id
+        return {
+            "ok": True,
+            "summary": f"{len(queries)} queries · 0 results",
+            "view": {"type": "text", "text": "No results.", "meta": {"queries": len(queries), "results": 0}},
+            "data": data,
+        }
+
+    lines: List[str] = []
+    for position, item in enumerate(results, start=1):
+        heading = item["title"] or item["url"]
+        lines.append(f"{position}. {heading}")
+        lines.append(item["url"])
+        for excerpt in item["excerpts"][:2]:
+            lines.append(excerpt)
+        lines.append("")
+
+    data = {
+        "query": queries,
+        "objective": objective,
+        "results": results,
+    }
+    if session_id is not None:
+        data["session_id"] = session_id
+    return {
+        "ok": True,
+        "summary": f"{len(queries)} queries · {len(results)} results",
+        "view": {
+            "type": "text",
+            "text": "\n".join(lines).strip(),
+            "meta": {"queries": len(queries), "results": len(results), "objective": objective},
+        },
+        "data": data,
+    }
+
+
+async def _keenable_request(
+    query: str,
+    *,
+    objective: str,
+    count: int,
+    keyless: bool,
+    api_key: str,
+    session_id: str,
+) -> List[Dict[str, Any]]:
+    url = KEENABLE_SEARCH_PUBLIC_URL if keyless else KEENABLE_SEARCH_URL
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "X-Keenable-Title": KEENABLE_TITLE,
+    }
+    if not keyless:
+        headers["X-API-Key"] = api_key
+    payload: Dict[str, Any] = {
+        "query": query,
+        "max_results": count,
+        "session_id": session_id,
+    }
+    if objective:
+        payload["objective"] = objective
+    async with httpx.AsyncClient(timeout=SEARCH_TIMEOUT_SECONDS, follow_redirects=True) as client:
+        response = await client.post(url, headers=headers, json=payload)
+    if response.status_code >= 400:
+        raise ExecutionError("search_failed")
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise ExecutionError("search_failed") from exc
+    if not isinstance(body, dict):
+        raise ExecutionError("search_failed")
+    return _collect_keenable_results(body)
+
+
+async def _keenable_web_search(
+    queries: List[str],
+    objective: str,
+    count: int,
+    *,
+    keyless: bool,
+    api_key: str,
+) -> Dict[str, Any]:
+    session_id = uuid.uuid4().hex
+    batches: List[List[Dict[str, Any]]] = []
+    for query in queries:
+        batches.append(
+            await _keenable_request(
+                query,
+                objective=objective,
+                count=count,
+                keyless=keyless,
+                api_key=api_key,
+                session_id=session_id,
+            )
+        )
+    results = _merge_results(batches, count)
+    return _format_search_payload(queries, objective, results)
+
+
+async def _parallel_web_search(
+    queries: List[str],
+    objective: str,
+    count: int,
+    model: Any,
+) -> Dict[str, Any]:
+    arguments = {
+        "objective": objective,
+        "search_queries": queries,
+        "session_id": _SearchSession.session_id,
+    }
+    if model:
+        arguments["model_name"] = str(model)
+
+    async with _SearchSession() as session:
+        payload = await session.call_tool("web_search", arguments)
+
+    if payload.get("isError"):
+        raise ExecutionError("search_failed")
+
+    data = _tool_payload(payload)
+    results = _collect_results(data)[:count]
+    if not results:
+        if payload.get("isError") or _jsonrpc_failure(payload):
+            raise ExecutionError("search_failed")
+        return _format_search_payload(queries, objective, [], session_id=_SearchSession.session_id)
+
+    return _format_search_payload(queries, objective, results, session_id=_SearchSession.session_id)
 
 
 async def _web_search(args: Dict[str, Any]) -> Dict[str, Any]:
@@ -176,56 +398,16 @@ async def _web_search(args: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(count, int) or isinstance(count, bool) or count < 1 or count > SEARCH_MAX_RESULTS:
         raise ExecutionError("invalid_arguments")
 
-    arguments = {
-        "objective": objective,
-        "search_queries": queries,
-        "session_id": _SearchSession.session_id,
-    }
-    if args.get("model"):
-        arguments["model_name"] = str(args["model"])
-
-    async with _SearchSession() as session:
-        payload = await session.call_tool("web_search", arguments)
-
-    if payload.get("isError"):
-        raise ExecutionError("search_failed")
-
-    data = _tool_payload(payload)
-    results = _collect_results(data)[:count]
-    if not results:
-        if payload.get("isError") or _jsonrpc_failure(payload):
-            raise ExecutionError("search_failed")
-        return {
-            "ok": True,
-            "summary": f"{len(queries)} queries · 0 results",
-            "view": {"type": "text", "text": "No results.", "meta": {"queries": len(queries), "results": 0}},
-            "data": {"query": queries, "objective": objective, "results": [], "session_id": _SearchSession.session_id},
-        }
-
-    lines: List[str] = []
-    for position, item in enumerate(results, start=1):
-        heading = item["title"] or item["url"]
-        lines.append(f"{position}. {heading}")
-        lines.append(item["url"])
-        for excerpt in item["excerpts"][:2]:
-            lines.append(excerpt)
-        lines.append("")
-
-    return {
-        "ok": True,
-        "summary": f"{len(queries)} queries · {len(results)} results",
-        "view": {
-            "type": "text",
-            "text": "\n".join(lines).strip(),
-            "meta": {"queries": len(queries), "results": len(results), "objective": objective},
-        },
-        "data": {
-            "query": queries,
-            "objective": objective,
-            "results": results,
-            "session_id": _SearchSession.session_id,
-        },
-    }
+    backend = await resolve_search_backend()
+    if backend in {"keenable", "keenable_keyless"}:
+        return await _keenable_web_search(
+            queries,
+            objective,
+            count,
+            keyless=backend == "keenable_keyless",
+            api_key=await keenable_api_key(),
+        )
+    return await _parallel_web_search(queries, objective, count, args.get("model"))
 
 
 TOOLS: Dict[str, ToolSpec] = {
@@ -236,7 +418,7 @@ TOOLS: Dict[str, ToolSpec] = {
             " Search queries are short keywords, three to six words each; use site:<domain> to stay on one site."
             " Excerpts answer most questions directly, so only follow up with web_fetch for a particular page, exact wording or full text."
             " Read-only, needs no approval, and does not open pages itself."
-            " HTTP timeout: 20 seconds. An administrator can disable search in the system settings."
+            " HTTP timeout: 20 seconds. An administrator can disable search or choose a search provider in the system settings."
         ),
         parameters={
             "type": "object",

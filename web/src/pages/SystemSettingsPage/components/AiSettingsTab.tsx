@@ -272,6 +272,16 @@ export default function AiSettingsTab({ config, settingsLoading, onSave }: AiSet
     (config.AGENT_WEB_SEARCH_ENABLED ?? '1').trim().toLowerCase(),
   );
   const [savingWebSearch, setSavingWebSearch] = useState<boolean>(false);
+  const webSearchProvider = (config.AGENT_WEB_SEARCH_PROVIDER ?? 'parallel').trim().toLowerCase() === 'keenable'
+    ? 'keenable'
+    : 'parallel';
+  const keenableKeyless = ['1', 'true', 'yes', 'on'].includes(
+    (config.AGENT_WEB_SEARCH_KEENABLE_KEYLESS ?? '0').trim().toLowerCase(),
+  );
+  const [savingWebSearchProvider, setSavingWebSearchProvider] = useState<boolean>(false);
+  const [keenableApiKey, setKeenableApiKey] = useState<string>('');
+  const [savingKeenableKey, setSavingKeenableKey] = useState<boolean>(false);
+  const [savingKeenableKeyless, setSavingKeenableKeyless] = useState<boolean>(false);
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [defaults, setDefaults] = useState<AIDefaultModels>({});
   const [defaultSelections, setDefaultSelections] = useState<AIDefaultAssignments>({});
@@ -1009,6 +1019,93 @@ export default function AiSettingsTab({ config, settingsLoading, onSave }: AiSet
             }}
           />
         </div>
+        <div className="fx-settings-detail-row">
+          <div>
+            <Typography.Text strong>{t('Web search provider')}</Typography.Text>
+            <Typography.Paragraph type="secondary" className="fx-settings-note">
+              {t('Parallel stays the default search backend. Choose Keenable here, or set a Keenable API key, to use Keenable instead.')}
+            </Typography.Paragraph>
+          </div>
+          <Select
+            style={{ minWidth: 200 }}
+            value={webSearchProvider}
+            disabled={settingsLoading || !webSearchEnabled}
+            loading={savingWebSearchProvider}
+            aria-label={t('Web search provider')}
+            options={[
+              { value: 'parallel', label: t('Parallel (default)') },
+              { value: 'keenable', label: t('Keenable') },
+            ]}
+            onChange={async (value) => {
+              setSavingWebSearchProvider(true);
+              try {
+                await onSave({ AGENT_WEB_SEARCH_PROVIDER: value });
+              } finally {
+                setSavingWebSearchProvider(false);
+              }
+            }}
+          />
+        </div>
+        <div className="fx-settings-detail-row">
+          <div>
+            <Typography.Text strong>{t('Keenable API key')}</Typography.Text>
+            <Typography.Paragraph type="secondary" className="fx-settings-note">
+              {t('Used for keyed requests to api.keenable.ai. You can also set the KEENABLE_API_KEY environment variable. Leave empty to keep a stored key.')}
+            </Typography.Paragraph>
+          </div>
+          <Space>
+            <Input.Password
+              style={{ minWidth: 240 }}
+              value={keenableApiKey}
+              disabled={settingsLoading || !webSearchEnabled}
+              onChange={(event) => setKeenableApiKey(event.target.value)}
+              placeholder={config.KEENABLE_API_KEY ? '••••••••' : ''}
+              autoComplete="new-password"
+              visibilityToggle={false}
+              aria-label={t('Keenable API key')}
+            />
+            <Button
+              loading={savingKeenableKey}
+              disabled={settingsLoading || !webSearchEnabled || !keenableApiKey.trim()}
+              onClick={async () => {
+                setSavingKeenableKey(true);
+                try {
+                  const saved = await onSave({ KEENABLE_API_KEY: keenableApiKey.trim() });
+                  if (saved) setKeenableApiKey('');
+                } finally {
+                  setSavingKeenableKey(false);
+                }
+              }}
+            >
+              {t('Save Keenable API key')}
+            </Button>
+          </Space>
+        </div>
+        <div className="fx-settings-detail-row">
+          <div>
+            <Typography.Text strong>{t('Use keyless Keenable')}</Typography.Text>
+            <Typography.Paragraph type="secondary" className="fx-settings-note">
+              {t('Keyless Keenable is used only when Keenable is selected above and this option is on. It is not used automatically just because a key is missing.')}
+            </Typography.Paragraph>
+          </div>
+          <Switch
+            checked={keenableKeyless}
+            loading={savingKeenableKeyless}
+            disabled={settingsLoading || !webSearchEnabled || webSearchProvider !== 'keenable'}
+            aria-label={t('Use keyless Keenable')}
+            onChange={async (checked) => {
+              setSavingKeenableKeyless(true);
+              try {
+                await onSave({ AGENT_WEB_SEARCH_KEENABLE_KEYLESS: checked ? '1' : '0' });
+              } finally {
+                setSavingKeenableKeyless(false);
+              }
+            }}
+          />
+        </div>
+        <Typography.Paragraph type="secondary" className="fx-settings-note">
+          {t('Keenable logs both keyed and keyless search requests under its default data policy. Only Enterprise zero data retention (ZDR) differs. See docs.keenable.ai/data-privacy.')}
+        </Typography.Paragraph>
       </SettingsSection>
 
       <SettingsSection title={t('LLM Providers & Models')} action={

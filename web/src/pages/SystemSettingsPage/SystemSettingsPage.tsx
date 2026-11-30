@@ -74,6 +74,9 @@ const CONFIG_DEFAULTS: Record<string, string> = {
   EMAIL_PASSWORD_RESET_TEMPLATE: '',
   MCP_ENABLED: '1',
   AGENT_WEB_SEARCH_ENABLED: '1',
+  AGENT_WEB_SEARCH_PROVIDER: 'parallel',
+  AGENT_WEB_SEARCH_KEENABLE_KEYLESS: '0',
+  KEENABLE_API_KEY: '',
 };
 
 const stringifyConfigValue = (value: unknown) => String(value ?? '');

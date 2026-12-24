@@ -69,6 +69,34 @@ class TaskQueueService:
     def get_all_tasks(self) -> list[Task]:
         return list(self._tasks.values())
 
+    def register_external_task(
+        self,
+        name: str,
+        task_info: Dict[str, Any],
+        status: TaskStatus = TaskStatus.PENDING,
+        progress: TaskProgress | None = None,
+    ) -> Task:
+        task = Task(name=name, task_info=task_info, status=status, progress=progress)
+        self._tasks[task.id] = task
+        return task
+
+    def complete_external_task(
+        self,
+        task_id: str,
+        *,
+        status: TaskStatus,
+        result: Any = None,
+        error: str | None = None,
+    ) -> None:
+        task = self._tasks.get(task_id)
+        if not task:
+            return
+        task.status = status
+        if result is not None:
+            task.result = result
+        if error is not None:
+            task.error = error
+
     async def update_progress(self, task_id: str, progress: TaskProgress | Dict[str, Any]):
         task = self._tasks.get(task_id)
         if not task:

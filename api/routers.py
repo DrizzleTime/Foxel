@@ -22,6 +22,7 @@ from domain.permission import api as permission
 from domain.user import api as user
 from domain.role import api as role
 from domain.recent_files import api as recent_files
+from domain.telegram_bot import api as telegram_bot
 
 
 def include_routers(app: FastAPI):
@@ -46,6 +47,7 @@ def include_routers(app: FastAPI):
     app.include_router(offline_downloads.router)
     app.include_router(notices.router)
     app.include_router(email.router)
+    app.include_router(telegram_bot.router)
     app.include_router(audit.router)
     app.include_router(permission.router)
     app.include_router(user.router)

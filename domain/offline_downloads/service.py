@@ -160,7 +160,7 @@ class OfflineDownloadService:
             ),
         )
 
-        await VirtualFSService.write_file_stream(final_path, chunk_iter())
+        await VirtualFSService.write_file_stream(final_path, chunk_iter(), total_size=file_size)
 
         await task_queue_service.update_progress(
             task.id,

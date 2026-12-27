@@ -519,7 +519,7 @@ class VirtualFSTransferMixin(VirtualFSFileOpsMixin):
                     await ensure_dir(parent_dir)
                 dst_abs = cls._build_absolute_path(adapter_model_d.path, job["dst_rel"])
                 temp_path: Path = job["temp_path"]
-                await cls.write_file_stream(dst_abs, iter_temp_file(temp_path), overwrite=overwrite)
+                await cls.write_file_stream(dst_abs, iter_temp_file(temp_path), overwrite=overwrite, total_size=temp_path.stat().st_size)
                 uploaded_bytes += job["size"] or 0
                 percent = None
                 if total_bytes:

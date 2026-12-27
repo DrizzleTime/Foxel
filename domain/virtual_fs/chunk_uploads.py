@@ -195,7 +195,7 @@ class ChunkUploadService:
                 else:
                     raise HTTPException(409, detail="Destination exists")
             result = await VirtualFSService.write_file_stream(
-                meta["path"], merged(), overwrite=allow_overwrite,
+                meta["path"], merged(), overwrite=allow_overwrite, total_size=meta["size"],
             )
             async with aiofiles.open(directory / "result.tmp", "w") as file:
                 await file.write(json.dumps(result))

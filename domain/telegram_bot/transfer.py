@@ -218,6 +218,7 @@ class TransferEngine:
                 target_path,
                 tracked_iter(),
                 overwrite=(conflict_strategy == "overwrite"),
+                total_size=total_size,
             )
             final_path = str(result.get("path") or target_path) if isinstance(result, dict) else target_path
             final_size = int(result.get("size") or bytes_done) if isinstance(result, dict) else bytes_done
@@ -264,7 +265,10 @@ class TransferEngine:
                 headers = {k: v for k, v in resp.headers.items()}
                 filename = extract_filename_from_http(str(resp.url), headers)
                 content_length = resp.headers.get("Content-Length")
-                total_size = int(content_length) if content_length and content_length.isdigit() else None
+                # HTTPX decodes compressed responses, while Content-Length
+                # describes the encoded body. Only forward a reliable size.
+                encoding = resp.headers.get("Content-Encoding", "identity").lower().strip()
+                total_size = int(content_length) if content_length and content_length.isdigit() and encoding == "identity" else None
 
                 async def url_chunks() -> AsyncIterator[bytes]:
                     async for chunk in resp.aiter_bytes(chunk_size=STREAM_CHUNK_SIZE):

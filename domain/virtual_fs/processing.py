@@ -78,7 +78,7 @@ class VirtualFSProcessingMixin(VirtualFSTransferMixin):
             if isinstance(result, ProcessorOutput):
                 try:
                     target = output_path(destination) if produces_file else destination
-                    await cls.write_file_stream(target, iter_file(result.path))
+                    await cls.write_file_stream(target, iter_file(result.path), total_size=Path(result.path).stat().st_size)
                     return {"saved_to": target}
                 finally:
                     result.cleanup()

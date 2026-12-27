@@ -1,5 +1,8 @@
+from asyncio import sleep
+from contextlib import aclosing
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Tuple, AsyncIterator
+import aiofiles.tempfile
 import httpx
 from fastapi.responses import StreamingResponse, Response
 from fastapi import HTTPException
@@ -8,6 +11,10 @@ from api.response import cursor_page
 
 MS_GRAPH_URL = "https://graph.microsoft.com/v1.0"
 MS_OAUTH_URL = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+# Graph upload session fragments (except the final one) must be multiples of
+# 320 KiB and smaller than 60 MiB. Use the recommended 10 MiB fragment size.
+UPLOAD_PART_SIZE = 10 * 1024 * 1024
+UPLOAD_ATTEMPTS = 4
 
 
 class OneDriveAdapter:
@@ -195,24 +202,155 @@ class OneDriveAdapter:
         api_path = self._get_api_path(rel)
         if not api_path:
             raise ValueError("不能直接写入根路径")
+        if len(data) > UPLOAD_PART_SIZE:
+            async def chunks():
+                yield data
+
+            await self.write_file_stream(root, rel, chunks(), total_size=len(data))
+            return
         resp = await self._request("PUT", api_path_segment=f"{api_path}:/content", content=data)
         resp.raise_for_status()
 
-    async def write_file_stream(self, root: str, rel: str, data_iter: AsyncIterator[bytes]):
+    @staticmethod
+    async def _upload_parts(data_iter: AsyncIterator[bytes], total_size: int):
+        """Coalesce input chunks without buffering the whole file.
+
+        Hold the final fragment until EOF so an incorrect size cannot commit
+        a truncated file or silently discard trailing data.
         """
-        以流式方式写入文件。
-        :param root: 根路径。
-        :param rel: 相对路径。
-        :param data_iter: 文件内容的异步迭代器。
-        :return: 文件大小。
-        """
+        pending = bytearray()
+        received = sent = 0
+        async for chunk in data_iter:
+            received += len(chunk)
+            if received > total_size:
+                raise ValueError("OneDrive upload: stream exceeds declared file size")
+            remaining = memoryview(chunk)
+            while remaining:
+                take = min(UPLOAD_PART_SIZE - len(pending), len(remaining))
+                pending.extend(remaining[:take])
+                remaining = remaining[take:]
+                if len(pending) == UPLOAD_PART_SIZE and sent + len(pending) < total_size:
+                    part = bytes(pending)
+                    sent += len(part)
+                    pending.clear()
+                    yield part
+        if received != total_size:
+            raise ValueError("OneDrive upload: stream ended before declared file size")
+        if pending:
+            yield bytes(pending)
+
+    @staticmethod
+    def _next_upload_offset(response: httpx.Response) -> int:
+        ranges = response.json().get("nextExpectedRanges", [])
+        if not ranges:
+            raise IOError("OneDrive upload session did not report the next range")
+        return min(int(value.split("-", 1)[0]) for value in ranges)
+
+    async def _upload_fragment(self, client, upload_url: str, part: bytes, offset: int, total_size: int) -> int:
+        """Retry only the in-memory fragment, never re-read the source stream."""
+        next_offset = offset + len(part)
+        headers = {
+            "Content-Length": str(len(part)),
+            "Content-Range": f"bytes {offset}-{next_offset - 1}/{total_size}",
+        }
+        failure = "connection interrupted"
+        for attempt in range(UPLOAD_ATTEMPTS):
+            delay = 2 ** attempt
+            try:
+                resp = await client.put(upload_url, content=part, headers=headers)
+                if resp.status_code in (200, 201):
+                    if next_offset != total_size or resp.json().get("size") != total_size:
+                        raise IOError("OneDrive returned an unexpected completed file size")
+                    return next_offset
+                if resp.status_code == 202:
+                    if next_offset >= total_size or self._next_upload_offset(resp) != next_offset:
+                        raise IOError("OneDrive upload session returned an unexpected next range")
+                    return next_offset
+                if resp.status_code == 416:
+                    # The previous attempt may have succeeded before the connection dropped.
+                    status = await client.get(upload_url)
+                    if status.status_code == 200:
+                        expected = self._next_upload_offset(status)
+                        if expected == next_offset and next_offset < total_size:
+                            return next_offset
+                        if expected != offset:
+                            raise IOError("OneDrive upload session cannot resume at the requested range")
+                    elif status.status_code not in (429, 500, 502, 503, 504):
+                        raise IOError(f"OneDrive upload session status failed (HTTP {status.status_code})")
+                elif resp.status_code == 429 or resp.status_code >= 500:
+                    retry_after = resp.headers.get("Retry-After", "")
+                    if retry_after.isdigit():
+                        delay = max(delay, min(int(retry_after), 120))
+                else:
+                    # Do not attach the pre-authorized session URL to a public error.
+                    raise IOError(f"OneDrive upload fragment failed (HTTP {resp.status_code})")
+                failure = f"HTTP {resp.status_code}"
+            except httpx.TransportError as exc:
+                failure = type(exc).__name__
+            if attempt + 1 < UPLOAD_ATTEMPTS:
+                await sleep(delay)
+        raise IOError(f"OneDrive upload fragment failed after retries ({failure})")
+
+    async def write_file_stream(
+        self, root: str, rel: str, data_iter: AsyncIterator[bytes], *,
+        total_size: int | None = None, overwrite: bool = True,
+    ):
+        """Stream known-size files via an upload session without local staging."""
         api_path = self._get_api_path(rel)
         if not api_path:
             raise ValueError("不能直接写入根路径")
 
-        resp = await self._request("PUT", api_path_segment=f"{api_path}:/content", content=data_iter)
-        resp.raise_for_status()
-        return resp.json().get("size", 0)
+        if total_size is None:
+            # Graph needs the full size before the first range. Only unknown-size
+            # streams are staged; small ones remain in memory.
+            async with aiofiles.tempfile.SpooledTemporaryFile(max_size=UPLOAD_PART_SIZE) as staged:
+                size = 0
+                async for chunk in data_iter:
+                    await staged.write(chunk)
+                    size += len(chunk)
+                await staged.seek(0)
+
+                async def staged_chunks():
+                    while chunk := await staged.read(UPLOAD_PART_SIZE):
+                        yield chunk
+
+                return await self.write_file_stream(root, rel, staged_chunks(), total_size=size, overwrite=overwrite)
+        if total_size < 0:
+            raise ValueError("OneDrive upload: invalid file size")
+
+        async with aclosing(self._upload_parts(data_iter, total_size)) as parts:
+            if total_size <= UPLOAD_PART_SIZE:
+                data = await anext(parts, b"")
+                resp = await self._request("PUT", api_path_segment=f"{api_path}:/content", content=data)
+                resp.raise_for_status()
+                if resp.json().get("size") != total_size:
+                    raise IOError("OneDrive returned an unexpected completed file size")
+                return total_size
+
+            session = await self._request(
+                "POST", api_path_segment=f"{api_path}:/createUploadSession",
+                json={"item": {"@microsoft.graph.conflictBehavior": "replace" if overwrite else "fail"}},
+            )
+            session.raise_for_status()
+            upload_url = session.json().get("uploadUrl")
+            if not upload_url:
+                raise IOError("OneDrive did not return an upload session URL")
+
+            offset = 0
+            # The upload URL is already authorized; never send the Graph bearer token.
+            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=20.0)) as client:
+                try:
+                    async for part in parts:
+                        offset = await self._upload_fragment(client, upload_url, part, offset, total_size)
+                    if offset != total_size:
+                        raise IOError("OneDrive upload session did not complete")
+                    return offset
+                finally:
+                    if offset != total_size:
+                        try:
+                            await client.delete(upload_url, timeout=10.0)
+                        except Exception:
+                            pass  # Best effort; the session will expire automatically.
 
     async def mkdir(self, root: str, rel: str):
         """

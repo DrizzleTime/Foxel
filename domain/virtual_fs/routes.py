@@ -260,7 +260,7 @@ class VirtualFSRouteMixin(VirtualFSTempLinkMixin):
                     break
                 yield chunk
 
-        result = await cls.write_file_stream(full_path, gen(), overwrite=overwrite)
+        result = await cls.write_file_stream(full_path, gen(), overwrite=overwrite, total_size=file.size)
         path = full_path
         size = 0
         if isinstance(result, dict):
@@ -278,7 +278,9 @@ class VirtualFSRouteMixin(VirtualFSTempLinkMixin):
         if full_path.endswith("/"):
             raise HTTPException(400, detail="Path must be a file")
 
-        result = await cls.write_file_stream(full_path, request.stream(), overwrite=overwrite)
+        content_length = request.headers.get("content-length", "")
+        total_size = int(content_length) if content_length.isdigit() else None
+        result = await cls.write_file_stream(full_path, request.stream(), overwrite=overwrite, total_size=total_size)
         path = full_path
         size = 0
         if isinstance(result, dict):

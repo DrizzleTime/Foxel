@@ -1,3 +1,4 @@
+import inspect
 import mimetypes
 from typing import Any, AsyncIterator, Union
 
@@ -58,7 +59,9 @@ class VirtualFSFileOpsMixin(VirtualFSListingMixin):
         return {"path": final_path, "size": size}
 
     @classmethod
-    async def write_file_stream(cls, path: str, data_iter: AsyncIterator[bytes], overwrite: bool = True):
+    async def write_file_stream(
+        cls, path: str, data_iter: AsyncIterator[bytes], overwrite: bool = True, *, total_size: int | None = None,
+    ):
         await guard_path(path, PathAction.WRITE)
         adapter_instance, adapter_model, root, rel = await cls.resolve_adapter_and_rel(path)
         if rel.endswith("/"):
@@ -76,7 +79,18 @@ class VirtualFSFileOpsMixin(VirtualFSListingMixin):
         size = 0
         stream_func = getattr(adapter_instance, "write_file_stream", None)
         if callable(stream_func):
-            result = await stream_func(root, rel, data_iter)
+            # Optional stream metadata for adapters that need the file length
+            # (e.g. OneDrive upload sessions). Keep older adapters compatible.
+            try:
+                parameters = inspect.signature(stream_func).parameters
+            except (TypeError, ValueError):
+                parameters = {}
+            kwargs = {}
+            if "total_size" in parameters:
+                kwargs["total_size"] = total_size
+            if "overwrite" in parameters:
+                kwargs["overwrite"] = overwrite
+            result = await stream_func(root, rel, data_iter, **kwargs)
             if isinstance(result, dict):
                 size = int(result.get("size") or 0)
             else:

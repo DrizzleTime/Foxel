@@ -602,7 +602,7 @@ class BotApiPollingTransport(BaseBotTransport):
     async def open_media_stream(self, media: IncomingMedia) -> AsyncIterator[bytes]:
         if media.size is not None and media.size > BOT_API_MAX_FILE_BYTES:
             raise ValueError(
-                "File exceeds Telegram Bot API 20 MB limit. Configure API ID and API Hash in Foxel System Settings to enable MTProto mode (up to 2 GB)."
+                "File exceeds Telegram Bot API 20 MB limit. Configure API ID and API Hash in Foxel System Settings to enable MTProto mode (up to 4 GB)."
             )
         file_info = await self._api_call("getFile", {"file_id": media.raw}, timeout=20.0)
         file_path = file_info.get("file_path") if isinstance(file_info, dict) else None

@@ -372,7 +372,7 @@ class TelegramBotService:
             return
 
         if cmd == "/start":
-            mode_label = "MTProto (up to 2 GB)" if (self._transport and self._transport.mode == "mtproto") else "Bot API (up to 20 MB)"
+            mode_label = "MTProto (up to 4 GB)" if (self._transport and self._transport.mode == "mtproto") else "Bot API (up to 20 MB)"
             cur_dir, is_temp = self.get_effective_dir(msg.chat_id)
             dir_note = f"{cur_dir} (temporary)" if is_temp else cur_dir
             await self._safe_send(
@@ -1080,7 +1080,7 @@ class TelegramBotService:
                 finally:
                     await user_client.disconnect()
 
-            msg = f"Connected to @{bot_username or bot_id} via MTProto (up to 2 GB streaming)."
+            msg = f"Connected to @{bot_username or bot_id} via MTProto (up to 4 GB streaming)."
             if not target_exists:
                 msg += f" Target directory '{cfg.target_dir}' does not exist yet" + (
                     " (will be auto-created)." if cfg.auto_create_dir else "."

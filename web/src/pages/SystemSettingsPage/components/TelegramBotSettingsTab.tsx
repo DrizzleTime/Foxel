@@ -393,7 +393,7 @@ export default function TelegramBotSettingsTab({ isActive }: TelegramBotSettings
 
   const modeLabel = () => {
     if (!status || status.mode === 'none') return '-';
-    return status.mode === 'mtproto' ? t('MTProto (up to 2 GB)') : t('Bot API (up to 20 MB)');
+    return status.mode === 'mtproto' ? t('MTProto (up to 4 GB)') : t('Bot API (up to 20 MB)');
   };
 
   const transferColumns: ColumnsType<TelegramTransferRecord> = [
@@ -619,10 +619,10 @@ export default function TelegramBotSettingsTab({ isActive }: TelegramBotSettings
           <div className="fx-settings-section" style={{ paddingTop: 24, borderTop: '1px solid var(--ant-color-border-secondary)' }}>
             <h3>{t('MTProto & Restricted Content (Optional)')}</h3>
             <Typography.Paragraph type="secondary" className="fx-settings-note" style={{ marginBottom: 12 }}>
-              {t('Configure API ID and API Hash (from my.telegram.org) to enable Telethon MTProto streaming for files up to 2 GB with zero local disk space. Add a User Session String to also transfer restricted channel/group content via t.me links.')}
+              {t('Configure API ID and API Hash (from my.telegram.org) to enable Telethon MTProto streaming for Telegram files up to 4 GB (actual limits depend on the target storage). Known-size files can be transferred without local temporary files when the storage supports streaming. Add a User Session String to also transfer restricted channel/group content via t.me links.')}
             </Typography.Paragraph>
 
-            <Form.Item name="api_id" label="API ID" extra={t('From my.telegram.org (optional; enables files > 20 MB up to 2 GB).')}>
+            <Form.Item name="api_id" label="API ID" extra={t('From my.telegram.org (optional; enables files > 20 MB up to 4 GB).')}>
               <Input size="large" placeholder="12345678" autoComplete="off" />
             </Form.Item>
 
